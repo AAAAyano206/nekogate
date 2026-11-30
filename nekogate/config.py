@@ -1,0 +1,168 @@
+"""网关配置：`<home>/gate.json`，服务注册表与监听地址。"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional
+from urllib.parse import urlsplit
+
+from .errors import BadRequest, Conflict, NotFound
+
+CONFIG_NAME = "gate.json"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 9090
+ADMIN_PREFIX = "gate_"
+AUTH_MODES = ("device", "none", "admin")
+
+
+@dataclass
+class Service:
+    name: str
+    upstream: str
+    prefix: str = ""
+    strip_prefix: bool = True
+    auth: str = "device"
+    enabled: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.prefix:
+            self.prefix = "/" + self.name
+        if not self.prefix.startswith("/"):
+            self.prefix = "/" + self.prefix
+        self.prefix = self.prefix.rstrip("/") or "/"
+        if self.auth not in AUTH_MODES:
+            raise BadRequest("auth 只能是 %s" % " / ".join(AUTH_MODES))
+
+    @classmethod
+    def from_dict(cls, raw: Dict) -> "Service":
+        return cls(
+            name=str(raw["name"]),
+            upstream=str(raw["upstream"]),
+            prefix=str(raw.get("prefix", "")),
+            strip_prefix=bool(raw.get("strip_prefix", True)),
+            auth=str(raw.get("auth", "device")),
+            enabled=bool(raw.get("enabled", True)),
+        )
+
+    def to_dict(self) -> Dict:
+        return {
+            "name": self.name,
+            "upstream": self.upstream,
+            "prefix": self.prefix,
+            "strip_prefix": self.strip_prefix,
+            "auth": self.auth,
+            "enabled": self.enabled,
+        }
+
+    def validate(self) -> None:
+        parsed = urlsplit(self.upstream)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise BadRequest("upstream 必须是 http(s)://host:port 形式：%s" % self.upstream)
+
+
+class GateConfig:
+    """`gate.json` 的读写。文件不存在时给默认值。"""
+
+    def __init__(self, home: Path) -> None:
+        self.home = Path(home)
+        self.path = self.home / CONFIG_NAME
+        self.host = DEFAULT_HOST
+        self.port = DEFAULT_PORT
+        self.admin_token = ""
+        self.services: List[Service] = []
+        self.version = 1
+
+    @classmethod
+    def load(cls, home: Path) -> "GateConfig":
+        cfg = cls(home)
+        if cfg.path.exists():
+            raw = json.loads(cfg.path.read_text("utf-8"))
+            listen = raw.get("listen") or {}
+            cfg.host = str(listen.get("host", cfg.host))
+            cfg.port = int(listen.get("port", cfg.port))
+            cfg.admin_token = str(raw.get("admin_token", cfg.admin_token))
+            cfg.version = int(raw.get("version", cfg.version))
+            cfg.services = [Service.from_dict(item) for item in raw.get("services", [])]
+        return cfg
+
+    def save(self) -> None:
+        self.home.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": self.version,
+            "listen": {"host": self.host, "port": self.port},
+            "admin_token": self.admin_token,
+            "services": [service.to_dict() for service in self.services],
+        }
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", "utf-8")
+        os.replace(tmp, self.path)
+
+    def ensure_admin_token(self) -> str:
+        if not self.admin_token:
+            self.admin_token = ADMIN_PREFIX + secrets.token_urlsafe(32)
+            self.save()
+        return self.admin_token
+
+    # ---- 服务注册表 -------------------------------------------------
+
+    def get_service(self, name: str) -> Service:
+        for service in self.services:
+            if service.name == name:
+                return service
+        raise NotFound("没有这个服务：%s" % name)
+
+    def add_service(
+        self,
+        name: str,
+        upstream: str,
+        prefix: str = "",
+        auth: str = "device",
+        strip_prefix: bool = True,
+        enabled: bool = True,
+    ) -> Service:
+        if not name or not name.strip():
+            raise BadRequest("服务名不能为空")
+        if any(s.name == name for s in self.services):
+            raise Conflict("服务已存在：%s" % name)
+        service = Service(
+            name=name.strip(),
+            upstream=upstream.strip(),
+            prefix=prefix,
+            auth=auth,
+            strip_prefix=strip_prefix,
+            enabled=enabled,
+        )
+        service.validate()
+        for other in self.services:
+            if other.prefix == service.prefix:
+                raise Conflict("前缀已被占用：%s" % service.prefix)
+        self.services.append(service)
+        self.save()
+        return service
+
+    def remove_service(self, name: str) -> None:
+        service = self.get_service(name)
+        self.services.remove(service)
+        self.save()
+
+    def match(self, path: str) -> Optional[Service]:
+        """按最长前缀匹配，要求边界（/a 匹配 /a 与 /a/x，不匹配 /ab）。"""
+        best: Optional[Service] = None
+        for service in self.services:
+            if not service.enabled:
+                continue
+            prefix = service.prefix
+            if path == prefix or path.startswith(prefix + "/"):
+                if best is None or len(prefix) > len(best.prefix):
+                    best = service
+        return best
+
+    def bind_url(self) -> str:
+        host = self.host
+        if host in ("0.0.0.0", "::"):
+            host = "127.0.0.1"
+        return "http://%s:%d" % (host, self.port)

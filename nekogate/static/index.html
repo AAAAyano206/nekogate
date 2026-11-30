@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Gate</title>
+<style>
+  :root {
+    --bg: #0f1117; --panel: #171a23; --line: #242a38; --text: #e8e6f0;
+    --muted: #9aa0b4; --pink: #f08bb8; --mint: #7ee0c0; --amber: #f5c97a;
+    --red: #ff8e8e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.55 -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 28px; border-bottom: 1px solid var(--line);
+  }
+  h1 { margin: 0; font-size: 20px; letter-spacing: .5px; font-weight: 600; }
+  h1 span { color: var(--pink); }
+  .sub { color: var(--muted); font-size: 12px; margin-left: 10px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 22px 28px 60px; }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card .k { color: var(--muted); font-size: 12px; }
+  .card .v { font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 16px; overflow: hidden; }
+  .panel h2 {
+    margin: 0; padding: 12px 16px; font-size: 13px; font-weight: 600; color: var(--muted);
+    border-bottom: 1px solid var(--line); letter-spacing: .5px;
+  }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 16px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; letter-spacing: .4px; }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); }
+  .ok { color: var(--mint); border-color: rgba(126,224,192,.35); }
+  .bad { color: var(--red); border-color: rgba(255,142,142,.35); }
+  .warn { color: var(--amber); border-color: rgba(245,201,122,.35); }
+  button {
+    background: #222838; color: var(--text); border: 1px solid var(--line);
+    border-radius: 7px; padding: 7px 14px; cursor: pointer; font-size: 13px;
+  }
+  button:hover { border-color: var(--pink); }
+  input {
+    background: #10141c; color: var(--text); border: 1px solid var(--line);
+    border-radius: 7px; padding: 7px 10px; font-size: 13px; width: 220px;
+  }
+  .empty { color: var(--muted); padding: 18px 16px; text-align: center; }
+  .bar { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .hint { color: var(--muted); font-size: 12px; }
+  .err { color: var(--red); padding: 12px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Neko Gate <span>喵</span><span class="sub">本机服务的门厅</span></h1>
+  <div style="display:flex;gap:8px;align-items:center">
+    <input id="token" type="password" placeholder="admin token">
+    <button onclick="setToken()">保存 token</button>
+    <button onclick="refresh()">刷新</button>
+  </div>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><div class="k">请求总数</div><div class="v" id="total">–</div></div>
+    <div class="card"><div class="k">错误</div><div class="v" id="errors">–</div></div>
+    <div class="card"><div class="k">今日</div><div class="v" id="today">–</div></div>
+    <div class="card"><div class="k">服务</div><div class="v" id="services-count">–</div></div>
+  </div>
+
+  <section class="panel">
+    <h2>服务</h2>
+    <table>
+      <thead><tr><th>名字</th><th>前缀</th><th>上游</th><th>鉴权</th><th>状态</th></tr></thead>
+      <tbody id="services"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>设备</h2>
+    <div class="bar">
+      <input id="device-name" placeholder="设备名，比如 laptop">
+      <button onclick="addDevice()">添加设备</button>
+      <span class="hint" id="device-hint"></span>
+    </div>
+    <table>
+      <thead><tr><th>名字</th><th>创建</th><th>最近访问</th><th>状态</th><th></th></tr></thead>
+      <tbody id="devices"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>审计</h2>
+    <div class="bar">
+      <input id="audit-limit" placeholder="条数" value="30">
+      <button onclick="refresh()">刷新</button>
+    </div>
+    <table>
+      <thead><tr><th>时间</th><th>设备</th><th>服务</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr></thead>
+      <tbody id="audit"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </section>
+</main>
+<script>
+const INJECTED = "__GATE_TOKEN__";
+function token() { return localStorage.getItem("gate_token") || INJECTED || ""; }
+function setToken() {
+  const value = document.getElementById("token").value.trim();
+  if (value) localStorage.setItem("gate_token", value);
+  refresh();
+}
+function headers() { return { "X-Neko-Gate-Token": token() }; }
+async function api(path) {
+  const res = await fetch("/api/v1/" + path, { headers: headers() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data.error && data.error.message) || ("HTTP " + res.status));
+  return data;
+}
+function esc(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, c => (
+    {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]
+  ));
+}
+function time(ts) { return ts ? ts.replace("T", " ").replace("Z", "") : "–"; }
+function statusPill(code) {
+  const cls = code < 300 ? "ok" : code < 500 ? "warn" : "bad";
+  return '<span class="pill ' + cls + '">' + code + "</span>";
+}
+async function refresh() {
+  try {
+    const stats = await api("stats");
+    document.getElementById("total").textContent = stats.total;
+    document.getElementById("errors").textContent = stats.errors;
+    document.getElementById("today").textContent = stats.today;
+    const services = await api("services");
+    document.getElementById("services-count").textContent = services.services.length;
+    renderServices(services.services);
+    const devices = await api("devices");
+    renderDevices(devices.devices);
+    const limit = parseInt(document.getElementById("audit-limit").value || "30", 10);
+    const audit = await api("audit?limit=" + limit);
+    renderAudit(audit.entries);
+  } catch (err) {
+    document.getElementById("services").innerHTML = '<tr><td colspan="5" class="err">' + esc(err.message) + "</td></tr>";
+    document.getElementById("devices").innerHTML = '<tr><td colspan="5" class="err">' + esc(err.message) + "</td></tr>";
+    document.getElementById("audit").innerHTML = '<tr><td colspan="7" class="err">' + esc(err.message) + "</td></tr>";
+  }
+}
+function renderServices(list) {
+  const body = document.getElementById("services");
+  if (!list.length) { body.innerHTML = '<tr><td colspan="5" class="empty">还没有服务，用 `gate add` 加一个喵</td></tr>'; return; }
+  body.innerHTML = list.map(s => (
+    "<tr><td><b>" + esc(s.name) + "</b></td><td><code>" + esc(s.prefix) + "</code></td>" +
+    "<td><code>" + esc(s.upstream) + "</code></td><td>" + esc(s.auth) + "</td>" +
+    '<td><span class="pill ' + (s.enabled ? "ok" : "bad") + '">' + (s.enabled ? "启用" : "停用") + "</span></td></tr>"
+  )).join("");
+}
+function renderDevices(list) {
+  const body = document.getElementById("devices");
+  if (!list.length) { body.innerHTML = '<tr><td colspan="5" class="empty">还没有设备喵</td></tr>'; return; }
+  body.innerHTML = list.map(d => (
+    "<tr><td><b>" + esc(d.name) + "</b></td><td>" + time(d.created_at) + "</td>" +
+    "<td>" + time(d.last_seen) + "</td>" +
+    '<td><span class="pill ' + (d.revoked ? "bad" : "ok") + '">' + (d.revoked ? "已吊销" : "有效") + "</span></td>" +
+    (d.revoked ? "<td></td>" : '<td><button onclick="revokeDevice(\'' + esc(d.name) + '\')">吊销</button></td>') + "</tr>"
+  )).join("");
+}
+function renderAudit(list) {
+  const body = document.getElementById("audit");
+  if (!list.length) { body.innerHTML = '<tr><td colspan="7" class="empty">还没有请求喵</td></tr>'; return; }
+  body.innerHTML = list.map(e => (
+    "<tr><td>" + time(e.ts) + "</td><td>" + esc(e.device) + "</td>" +
+    "<td>" + esc(e.service) + "</td><td><code>" + esc(e.method) + "</code></td>" +
+    "<td><code>" + esc(e.path) + "</code></td><td>" + statusPill(e.status) + "</td>" +
+    "<td class=\"num\">" + e.duration_ms + " ms</td></tr>"
+  )).join("");
+}
+async function addDevice() {
+  const name = document.getElementById("device-name").value.trim();
+  if (!name) return;
+  try {
+    const res = await fetch("/api/v1/devices", {
+      method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, headers()),
+      body: JSON.stringify({ name }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error((data.error && data.error.message) || ("HTTP " + res.status));
+    document.getElementById("device-hint").textContent = "token 只显示一次：" + data.token;
+    document.getElementById("device-name").value = "";
+    refresh();
+  } catch (err) {
+    document.getElementById("device-hint").textContent = "错误：" + err.message;
+  }
+}
+async function revokeDevice(name) {
+  if (!confirm("吊销设备 " + name + " ？")) return;
+  await fetch("/api/v1/devices/" + encodeURIComponent(name), { method: "DELETE", headers: headers() });
+  refresh();
+}
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

@@ -1,11 +1,31 @@
-# nekogate
-
 <p align="center">
   <a href="https://github.com/AAAAyano206/nekogate/actions/workflows/test.yml"><img alt="test" src="https://github.com/AAAAyano206/nekogate/actions/workflows/test.yml/badge.svg"></a>
   <a href="https://github.com/AAAAyano206/nekogate/releases"><img alt="release" src="https://img.shields.io/github/v/release/AAAAyano206/nekogate"></a>
+  <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-blue">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-black">
 </p>
 
-个人服务网关：把本机服务收进一个带设备身份、访问策略、审计和隧道中继的入口
+# Neko Gate 🚪
+
+<p align="center"><img src="docs/screenshot.png" alt="Neko Gate 控制台" width="880"></p>
+
+把本机上的服务收进一个门厅：**设备身份、访问策略、审计日志、隧道中继**，一条命令起网关，一个地址访问全部。
+
+`nekocloud` 负责「存东西」，`Neko Gate` 负责「谁能从哪里进来」。这台机器上跑着好几个自用小服务（云盘、相册、推理网关、账本……），每个都有自己的端口和 token；出门在外想访问其中任何一个，都得记一堆地址、在防火墙上开一堆口子。Neko Gate 把它们收编成：
+
+```
+https://gate.你的设备/nekocloud/...   →  http://127.0.0.1:8787/...
+https://gate.你的设备/shelf/...        →  http://127.0.0.1:8790/...
+```
+
+请求进来先过设备身份、再按服务鉴权、最后原样转发；每一条都落进审计日志。零运行时依赖，纯标准库。
+
+## 为什么
+
+- **一条入口，少开端口**：只有网关的端口对外，其余服务继续只监听 `127.0.0.1`。
+- **设备而不是密码**：每台设备一个 token，只存哈希，随时吊销；设备名会注入给上游，服务端能知道「谁来了」。
+- **看得见**：每次请求都有记录——时间、设备、服务、路径、状态、耗时、字节数。
+- **不挡路**：上游自己的 `Authorization` 原样透传，网关 token 走 `X-Neko-Gate-Token`，两套凭据互不打架。
 
 ## 安装
 
@@ -15,13 +35,108 @@ pipx install "git+https://github.com/AAAAyano206/nekogate"
 uv tool install "git+https://github.com/AAAAyano206/nekogate"
 ```
 
-## 用法
+要求 Python 3.9+，没有第三方运行时依赖。
+
+## 快速开始
 
 ```bash
-nekogate --version
+# 1. 初始化：生成数据目录、admin token 和 SQLite
+gate init
+
+# 2. 登记一个服务（比如已经跑在 8787 的 nekocloud）
+gate add cloud --upstream http://127.0.0.1:8787
+
+# 3. 给这台笔记本登记一个设备身份
+gate dev add laptop
+# 打印一次性的 gate_xxx，配置到客户端
+
+# 4. 起网关
+gate serve
 ```
 
-（在这里写真正的用法示例：输入、输出、常用参数。）
+现在：
+
+```bash
+# 通过网关访问 nekocloud 的统计接口
+curl -H "X-Neko-Gate-Token: gate_xxx" \
+     -H "Authorization: Bearer neko_xxx" \
+     http://127.0.0.1:9090/cloud/api/v1/stats
+
+# 看审计
+gate audit --limit 20
+
+# 检查各服务上游可达性
+gate check
+```
+
+浏览器打开 `http://127.0.0.1:9090/` 就是控制台：服务列表、设备、审计、统计都在一页。回环访问会自动带入 admin token，其他机器需要手动填。
+
+## 用法示例
+
+```bash
+# 只读服务公开访问（局域网内看相册）
+gate add shelf --upstream http://127.0.0.1:8790 --auth none
+
+# 管理接口只认 admin token
+gate add vault-admin --upstream http://127.0.0.1:8791 --auth admin
+
+# 转发时保留完整前缀给上游（上游自己按 /cloud 路由）
+gate add cloud --upstream http://127.0.0.1:8787 --keep-prefix
+```
+
+## 命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `gate init` | 初始化数据目录、admin token、SQLite |
+| `gate add <名字> --upstream <地址>` | 登记服务，前缀默认 `/<名字>` |
+| `gate ls` | 列出服务 |
+| `gate rm <名字>` | 移除服务 |
+| `gate dev add <名字>` | 登记设备并打印一次性 token |
+| `gate dev ls` / `gate dev rm <名字>` | 列出 / 吊销设备 |
+| `gate serve` | 起网关（默认 `127.0.0.1:9090`） |
+| `gate audit` | 查看审计日志（`--json` 可机读） |
+| `gate check` | 检查上游可达性 |
+| `gate token` | 打印 admin token |
+
+全局参数：`--home /path/to/dir`，默认 `~/.nekogate`（也可以用环境变量 `NEKOGATE_HOME`）。
+
+## 管理 API
+
+除 `health` 外都需要 `X-Neko-Gate-Token: <admin token>`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/health` | 健康检查（免鉴权） |
+| GET | `/api/v1/services` | 服务列表 |
+| GET | `/api/v1/devices` | 设备列表 |
+| POST | `/api/v1/devices` | 登记设备，body `{"name": "laptop"}`，返回一次性 token |
+| DELETE | `/api/v1/devices/<名字>` | 吊销设备 |
+| GET | `/api/v1/audit?limit=&service=&device=` | 审计日志 |
+| GET | `/api/v1/stats` | 请求总数 / 错误 / 今日 / 按服务聚合 |
+
+## 服务鉴权模式
+
+每个服务登记时选一种：
+
+- `device`（默认）：请求必须带有效设备 token；设备名通过 `X-Neko-Gate-Device` 注入给上游。
+- `none`：公开访问，适合局域网内的只读服务。
+- `admin`：需要 admin token，适合管理接口。
+
+## 安全边界（M1）
+
+- **只监听回环**：默认 `127.0.0.1`，不自动对外开端口。要暴露到局域网/外网，等 M3 隧道，或者自己配反向代理。
+- **没有 TLS**：M1 是明文 HTTP，仅限本机/可信内网。
+- **token 存哈希**：设备 token 一次性展示，库里只有 SHA-256。
+- **审计是明文的**：路径和耗时都会记录，别把敏感内容塞进 URL。
+- **不考虑多用户**：这是个人网关，没有角色/租户概念。
+
+## 路线图
+
+- ✅ **M1 门厅**：反向代理、设备身份、审计、控制台
+- ⬜ **M2 守卫**：按设备 × 服务 × 路径的 allow/deny 规则、方法限制、限流
+- ⬜ **M3 隧道**：`gate agent` 把远端设备上的服务经 WebSocket 中继回入口
+- ⬜ **M4 看护**：上游健康检查、故障转移、请求重试
 
 ## 开发
 
