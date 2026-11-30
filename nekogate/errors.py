@@ -47,6 +47,11 @@ class TooLarge(GateError):
     status = 413
 
 
+class RateLimited(GateError):
+    code = "rate_limited"
+    status = 429
+
+
 class UpstreamError(GateError):
     code = "upstream_error"
     status = 502

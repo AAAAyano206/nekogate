@@ -65,6 +65,7 @@ def gateway(tmp_path):
         "audit": audit,
         "devices": devices,
         "config": config,
+        "gateway": gate,
     }
     server.shutdown()
     server.server_close()
@@ -194,3 +195,23 @@ def test_chinese_path(gateway):
     path = "/guarded/" + quote("笔记.md")
     status, _, data = request(gateway["port"], "GET", path, {"X-Neko-Gate-Token": token})
     assert status == 200
+
+
+def test_policy_deny_rule(gateway):
+    from nekogate.config import PolicyRule
+
+    gateway["config"].policy_rules.append(
+        PolicyRule(device="*", service="open", path="/open/secret*", action="deny")
+    )
+    status, _, _ = request(gateway["port"], "GET", "/open/secret/x")
+    assert status == 403
+    status, _, _ = request(gateway["port"], "GET", "/open/ok")
+    assert status == 200
+
+
+def test_rate_limit_returns_429(gateway):
+    gateway["gateway"].limiter.requests = 1
+    status, _, _ = request(gateway["port"], "GET", "/open/a")
+    assert status == 200
+    status, _, _ = request(gateway["port"], "GET", "/open/b")
+    assert status == 429

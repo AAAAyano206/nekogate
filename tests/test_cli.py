@@ -84,3 +84,19 @@ def test_check_unreachable(tmp_path):
     proc = run(tmp_path, "check", check=False)
     assert proc.returncode == 1
     assert "失败" in proc.stdout
+
+
+def test_policy_commands(tmp_path):
+    run(tmp_path, "init")
+    run(tmp_path, "policy", "add", "--device", "laptop", "--service", "cloud", "--action", "deny")
+    proc = run(tmp_path, "policy", "ls")
+    assert "laptop" in proc.stdout and "deny" in proc.stdout
+    run(tmp_path, "policy", "default", "deny")
+    proc = run(tmp_path, "policy", "ls")
+    assert "默认策略：deny" in proc.stdout
+    run(tmp_path, "policy", "limit", "--requests", "10", "--window", "30")
+    proc = run(tmp_path, "policy", "ls")
+    assert "每 30 秒最多 10 次" in proc.stdout
+    run(tmp_path, "policy", "rm", "0")
+    proc = run(tmp_path, "policy", "ls")
+    assert "还没有策略规则" in proc.stdout

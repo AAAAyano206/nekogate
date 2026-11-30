@@ -64,6 +64,46 @@ class Service:
             raise BadRequest("upstream 必须是 http(s)://host:port 形式：%s" % self.upstream)
 
 
+@dataclass
+class PolicyRule:
+    """一条策略：device/service/path 用 fnmatch 通配，methods 为空表示全部。"""
+
+    device: str = "*"
+    service: str = "*"
+    path: str = "*"
+    methods: List[str] = field(default_factory=list)
+    action: str = "allow"
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        if self.action not in ("allow", "deny"):
+            raise BadRequest("action 只能是 allow / deny")
+
+    @classmethod
+    def from_dict(cls, raw: Dict) -> "PolicyRule":
+        methods = raw.get("methods") or []
+        if isinstance(methods, str):
+            methods = [methods]
+        return cls(
+            device=str(raw.get("device", "*")),
+            service=str(raw.get("service", "*")),
+            path=str(raw.get("path", "*")),
+            methods=[str(item) for item in methods],
+            action=str(raw.get("action", "allow")),
+            note=str(raw.get("note", "")),
+        )
+
+    def to_dict(self) -> Dict:
+        return {
+            "device": self.device,
+            "service": self.service,
+            "path": self.path,
+            "methods": list(self.methods),
+            "action": self.action,
+            "note": self.note,
+        }
+
+
 class GateConfig:
     """`gate.json` 的读写。文件不存在时给默认值。"""
 
@@ -74,6 +114,10 @@ class GateConfig:
         self.port = DEFAULT_PORT
         self.admin_token = ""
         self.services: List[Service] = []
+        self.policy_default = "allow"
+        self.policy_rules: List[PolicyRule] = []
+        self.rate_limit_requests = 0
+        self.rate_limit_window = 60
         self.version = 1
 
     @classmethod
@@ -87,6 +131,14 @@ class GateConfig:
             cfg.admin_token = str(raw.get("admin_token", cfg.admin_token))
             cfg.version = int(raw.get("version", cfg.version))
             cfg.services = [Service.from_dict(item) for item in raw.get("services", [])]
+            policy = raw.get("policy") or {}
+            cfg.policy_default = str(policy.get("default", cfg.policy_default))
+            cfg.policy_rules = [
+                PolicyRule.from_dict(item) for item in policy.get("rules", [])
+            ]
+            rate = policy.get("rate_limit") or {}
+            cfg.rate_limit_requests = int(rate.get("requests", cfg.rate_limit_requests))
+            cfg.rate_limit_window = int(rate.get("window_seconds", cfg.rate_limit_window))
         return cfg
 
     def save(self) -> None:
@@ -96,6 +148,14 @@ class GateConfig:
             "listen": {"host": self.host, "port": self.port},
             "admin_token": self.admin_token,
             "services": [service.to_dict() for service in self.services],
+            "policy": {
+                "default": self.policy_default,
+                "rules": [rule.to_dict() for rule in self.policy_rules],
+                "rate_limit": {
+                    "requests": self.rate_limit_requests,
+                    "window_seconds": self.rate_limit_window,
+                },
+            },
         }
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", "utf-8")
@@ -160,6 +220,32 @@ class GateConfig:
                 if best is None or len(prefix) > len(best.prefix):
                     best = service
         return best
+
+    # ---- 策略 -------------------------------------------------------
+
+    def add_rule(self, rule: PolicyRule) -> None:
+        self.policy_rules.append(rule)
+        self.save()
+
+    def remove_rule(self, index: int) -> PolicyRule:
+        if index < 0 or index >= len(self.policy_rules):
+            raise NotFound("没有这条策略：%d" % index)
+        rule = self.policy_rules.pop(index)
+        self.save()
+        return rule
+
+    def set_policy_default(self, action: str) -> None:
+        if action not in ("allow", "deny"):
+            raise BadRequest("默认策略只能是 allow / deny")
+        self.policy_default = action
+        self.save()
+
+    def set_rate_limit(self, requests: int, window: int = 60) -> None:
+        if requests < 0 or window <= 0:
+            raise BadRequest("限流参数不合法")
+        self.rate_limit_requests = requests
+        self.rate_limit_window = window
+        self.save()
 
     def bind_url(self) -> str:
         host = self.host

@@ -98,6 +98,7 @@ gate add cloud --upstream http://127.0.0.1:8787 --keep-prefix
 | `gate audit` | 查看审计日志（`--json` 可机读） |
 | `gate check` | 检查上游可达性 |
 | `gate token` | 打印 admin token |
+| `gate policy ...` | 访问策略与限流（见下文） |
 
 全局参数：`--home /path/to/dir`，默认 `~/.nekogate`（也可以用环境变量 `NEKOGATE_HOME`）。
 
@@ -123,18 +124,45 @@ gate add cloud --upstream http://127.0.0.1:8787 --keep-prefix
 - `none`：公开访问，适合局域网内的只读服务。
 - `admin`：需要 admin token，适合管理接口。
 
-## 安全边界（M1）
+## 访问策略与限流
+
+策略规则按顺序匹配，先命中先返回；`device` / `service` / `path` 都是 fnmatch 通配。
+
+```bash
+# 只允许 laptop 访问云的只读接口
+gate policy add --device laptop --service cloud --path "/cloud/api/v1/*" --method GET --action allow
+
+# 禁掉所有设备的私有目录（先命中，优先于上面的 allow）
+gate policy add --path "/cloud/private/*" --action deny --note "别碰私钥"
+
+# 默认拒绝，白名单放行
+gate policy default deny
+
+# 每设备每服务 60 秒最多 120 次
+gate policy limit --requests 120 --window 60
+```
+
+| 命令 | 说明 |
+| --- | --- |
+| `gate policy ls` | 列出默认策略、限流和规则 |
+| `gate policy add` | 加一条规则（`--device --service --path --method --action`） |
+| `gate policy rm <序号>` | 移除规则 |
+| `gate policy default allow\|deny` | 设置默认策略 |
+| `gate policy limit --requests N --window S` | 设置限流 |
+
+## 安全边界（M2）
 
 - **只监听回环**：默认 `127.0.0.1`，不自动对外开端口。要暴露到局域网/外网，等 M3 隧道，或者自己配反向代理。
 - **没有 TLS**：M1 是明文 HTTP，仅限本机/可信内网。
 - **token 存哈希**：设备 token 一次性展示，库里只有 SHA-256。
 - **审计是明文的**：路径和耗时都会记录，别把敏感内容塞进 URL。
+- **策略是进程内的**：规则写在 `gate.json`，改完重启生效；限流计数在内存里，重启清零。
 - **不考虑多用户**：这是个人网关，没有角色/租户概念。
 
 ## 路线图
 
 - ✅ **M1 门厅**：反向代理、设备身份、审计、控制台
-- ⬜ **M2 守卫**：按设备 × 服务 × 路径的 allow/deny 规则、方法限制、限流
+- ✅ **M2 守卫**：按设备 × 服务 × 路径的 allow/deny 规则、方法限制、限流
 - ⬜ **M3 隧道**：`gate agent` 把远端设备上的服务经 WebSocket 中继回入口
 - ⬜ **M4 看护**：上游健康检查、故障转移、请求重试
 

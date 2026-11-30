@@ -19,6 +19,7 @@ Neko Gate 是本机服务的门厅：请求先过设备身份与审计，再按�
 - **设备**（`gate.db` → `devices`）：`name`、`token_hash`、`created_at`、`last_seen`、`revoked`。
 - **审计**（`gate.db` → `audit`）：每条请求一行，记 `device / service / method / path / status / bytes_out / duration_ms / remote`。
 - **代理**（`proxy.py`）：用 `http.client` 转发，过滤 hop-by-hop 头，上游 `Authorization` 原样透传。
+- **策略**（`policy.py`）：规则引擎（fnmatch 通配，先命中先返回）与按「设备 × 服务」的滑动窗口限流。
 - **服务器**（`server.py`）：标准库 `ThreadingHTTPServer`，路由顺序：`/` 控制台 → `/api/v1/*` 管理接口 → 服务前缀 → 404。
 
 ## 请求流程
@@ -29,10 +30,12 @@ Neko Gate 是本机服务的门厅：请求先过设备身份与审计，再按�
    - `device`：`X-Neko-Gate-Token` 或 `Authorization: Bearer gate_...` 必须是有效设备 token；
    - `none`：放行，记为 `anonymous`；
    - `admin`：必须是 admin token。
-4. 读取请求体（`Content-Length`，上限 256 MiB），拼出上游路径（默认剥离前缀，查询串保留）。
-5. 转发：过滤 `connection` / `transfer-encoding` 等逐跳头，注入 `X-Neko-Gate-Device`、`X-Neko-Gate-Service`、`X-Forwarded-For`，上游 `Authorization` 不动。
-6. 回写：状态码与响应头照抄（跳过逐跳头），有长度用 `Content-Length`，否则 `Connection: close`；响应体分块流式写回。
-7. 无论成败，最后写一条审计记录。
+4. 过策略引擎：规则按顺序匹配 `device / service / path / method`，先命中先返回；未命中走默认策略（`allow` / `deny`）。拒绝返回 403。
+5. 过限流：按「设备 × 服务」计数，超限返回 429（`rate_limit.requests=0` 表示关闭）。
+6. 读取请求体（`Content-Length`，上限 256 MiB），拼出上游路径（默认剥离前缀，查询串保留）。
+7. 转发：过滤 `connection` / `transfer-encoding` 等逐跳头，注入 `X-Neko-Gate-Device`、`X-Neko-Gate-Service`、`X-Forwarded-For`，上游 `Authorization` 不动。
+8. 回写：状态码与响应头照抄（跳过逐跳头），有长度用 `Content-Length`，否则 `Connection: close`；响应体分块流式写回。
+9. 无论成败，最后写一条审计记录。
 
 ## 数据模型
 
@@ -57,7 +60,14 @@ audit(id, ts, device, service, method, path, status, bytes_out, duration_ms, rem
       "auth": "device",
       "enabled": true
     }
-  ]
+  ],
+  "policy": {
+    "default": "allow",
+    "rules": [
+      {"device": "*", "service": "cloud", "path": "/api/*", "methods": ["GET"], "action": "allow", "note": ""}
+    ],
+    "rate_limit": {"requests": 120, "window_seconds": 60}
+  }
 }
 ```
 
@@ -71,6 +81,6 @@ audit(id, ts, device, service, method, path, status, bytes_out, duration_ms, rem
 ## 里程碑边界
 
 - **M1（已完成）**：代理、设备身份、审计、控制台。
-- **M2**：策略引擎（设备 × 服务 × 路径 glob、方法白名单、每设备限流）。
+- **M2（已完成）**：策略引擎（设备 × 服务 × 路径 glob、方法白名单、每设备限流）。
 - **M3**：隧道中继（`gate agent` 反向连接入口，WebSocket 传输，设备侧主动出站）。
 - **M4**：上游健康检查、故障转移、重试与熔断。

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .audit import AuditStore
-from .config import DEFAULT_HOST, DEFAULT_PORT, GateConfig
+from .config import DEFAULT_HOST, DEFAULT_PORT, GateConfig, PolicyRule
 from .db import connect, migrate
 from .devices import DeviceStore
 from .errors import GateError
@@ -261,6 +261,89 @@ def cmd_check(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_policy_ls(args) -> int:
+    config, devices, audit, conn = open_home(Path(args.home))
+    conn.close()
+    print("默认策略：%s" % config.policy_default)
+    if config.rate_limit_requests:
+        print("限流：每 %d 秒最多 %d 次（按设备 × 服务）" % (config.rate_limit_window, config.rate_limit_requests))
+    else:
+        print("限流：未开启")
+    if not config.policy_rules:
+        print("还没有策略规则喵（全部按默认策略走）")
+        return 0
+    print("%-4s %-14s %-12s %-24s %-10s %-6s %s" % ("#", "设备", "服务", "路径", "方法", "动作", "备注"))
+    for index, rule in enumerate(config.policy_rules):
+        print(
+            "%-4d %-14s %-12s %-24s %-10s %-6s %s"
+            % (
+                index,
+                rule.device,
+                rule.service,
+                rule.path,
+                ",".join(rule.methods) or "*",
+                rule.action,
+                rule.note,
+            )
+        )
+    return 0
+
+
+def cmd_policy_add(args) -> int:
+    config, devices, audit, conn = open_home(Path(args.home))
+    try:
+        rule = PolicyRule(
+            device=args.device,
+            service=args.service,
+            path=args.path,
+            methods=args.method or [],
+            action=args.action,
+            note=args.note,
+        )
+        config.add_rule(rule)
+    finally:
+        conn.close()
+    print("已加策略 #%d：%s %s %s %s → %s" % (
+        len(GateConfig.load(Path(args.home)).policy_rules) - 1,
+        rule.device, rule.service, rule.path,
+        ",".join(rule.methods) or "*", rule.action,
+    ))
+    return 0
+
+
+def cmd_policy_rm(args) -> int:
+    config, devices, audit, conn = open_home(Path(args.home))
+    try:
+        rule = config.remove_rule(args.index)
+    finally:
+        conn.close()
+    print("已移除策略 #%d：%s %s %s → %s" % (args.index, rule.device, rule.service, rule.path, rule.action))
+    return 0
+
+
+def cmd_policy_default(args) -> int:
+    config, devices, audit, conn = open_home(Path(args.home))
+    try:
+        config.set_policy_default(args.action)
+    finally:
+        conn.close()
+    print("默认策略改为：%s" % args.action)
+    return 0
+
+
+def cmd_policy_limit(args) -> int:
+    config, devices, audit, conn = open_home(Path(args.home))
+    try:
+        config.set_rate_limit(args.requests, args.window)
+    finally:
+        conn.close()
+    if args.requests == 0:
+        print("已关闭限流喵")
+    else:
+        print("限流：每 %d 秒最多 %d 次（按设备 × 服务）" % (args.window, args.requests))
+    return 0
+
+
 def cmd_token(args) -> int:
     config, devices, audit, conn = open_home(Path(args.home))
     conn.close()
@@ -327,6 +410,34 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("check", help="检查各服务上游是否可达")
     p.set_defaults(func=cmd_check)
 
+    pol = sub.add_parser("policy", help="访问策略")
+    pol_sub = pol.add_subparsers(dest="policy_command")
+
+    p = pol_sub.add_parser("ls", help="列出策略")
+    p.set_defaults(func=cmd_policy_ls)
+
+    p = pol_sub.add_parser("add", help="加一条策略（先命中先返回）")
+    p.add_argument("--device", default="*")
+    p.add_argument("--service", default="*")
+    p.add_argument("--path", default="*")
+    p.add_argument("--method", action="append", default=None, help="可重复，比如 --method GET")
+    p.add_argument("--action", default="allow", choices=("allow", "deny"))
+    p.add_argument("--note", default="")
+    p.set_defaults(func=cmd_policy_add)
+
+    p = pol_sub.add_parser("rm", help="按序号移除策略")
+    p.add_argument("index", type=int)
+    p.set_defaults(func=cmd_policy_rm)
+
+    p = pol_sub.add_parser("default", help="设置默认策略")
+    p.add_argument("action", choices=("allow", "deny"))
+    p.set_defaults(func=cmd_policy_default)
+
+    p = pol_sub.add_parser("limit", help="设置限流")
+    p.add_argument("--requests", type=int, required=True, help="窗口内最大请求数，0 表示关闭")
+    p.add_argument("--window", type=int, default=60, help="窗口秒数")
+    p.set_defaults(func=cmd_policy_limit)
+
     p = sub.add_parser("token", help="打印 admin token")
     p.set_defaults(func=cmd_token)
     return parser
@@ -340,6 +451,9 @@ def main(argv=None) -> int:
         return 0
     if args.command == "dev" and not args.dev_command:
         parser.parse_args(["dev", "-h"])
+        return 0
+    if args.command == "policy" and not args.policy_command:
+        parser.parse_args(["policy", "-h"])
         return 0
     try:
         return args.func(args)

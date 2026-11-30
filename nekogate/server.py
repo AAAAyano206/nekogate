@@ -19,9 +19,11 @@ from .errors import (
     Forbidden,
     GateError,
     NotFound,
+    RateLimited,
     TooLarge,
     Unauthorized,
 )
+from .policy import PolicyEngine, RateLimiter
 from .proxy import SKIP_RESPONSE, forward
 
 MAX_BODY = 256 * 1024 * 1024
@@ -33,6 +35,8 @@ class Gateway:
         self.config = config
         self.devices = devices
         self.audit = audit
+        self.policy = PolicyEngine(config)
+        self.limiter = RateLimiter(config.rate_limit_requests, config.rate_limit_window)
 
     def admin_ok(self, token: str) -> bool:
         return bool(token) and token == self.config.admin_token
@@ -253,6 +257,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _proxy(self, service, method: str, path: str, raw_query: str) -> Tuple[int, int, str, str]:
         device = self._authorize(service)
+        decoded = unquote(path)
+        decision = self.gateway.policy.decide(device, service.name, method, decoded)
+        if not decision.allowed:
+            raise Forbidden("被访问策略拒绝：%s" % decision.reason)
+        if not self.gateway.limiter.allow("%s|%s" % (device, service.name)):
+            raise RateLimited("请求太频繁了喵，歇一会儿再来")
         body = self._read_body()
         request_path = path + ("?" + raw_query if raw_query else "")
         headers = dict(self.headers)

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0 — 2026-11-30
+
+守卫：按设备 × 服务 × 路径的访问策略与限流。
+
+- 策略规则：`device / service / path` 支持 fnmatch 通配，`methods` 可限定方法，按顺序先命中先返回；默认策略可设为 `allow` 或 `deny`
+- 限流：按「设备 × 服务」做滑动窗口计数，超限返回 429；`gate policy limit` 配置，0 表示关闭
+- 被策略拒绝/限流也写审计（403 / 429）
+- CLI：`gate policy ls / add / rm / default / limit`
+- 控制台与文档同步更新；59 个测试
+
 ## v0.1.0 — 2026-11-30
 
 第一个版本：本机服务的门厅。
