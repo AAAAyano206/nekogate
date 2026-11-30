@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nekogate"
+version = "0.1.0"
+description = "个人服务网关：把本机服务收进一个带设备身份、访问策略、审计和隧道中继的入口"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "ayano" }]
+keywords = ["cli", "tool"]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+nekogate = "nekogate.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/AAAAyano206/nekogate"
+Repository = "https://github.com/AAAAyano206/nekogate"
+
+[tool.hatch.build.targets.wheel]
+packages = ["nekogate"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
