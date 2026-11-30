@@ -76,7 +76,7 @@
   <section class="panel">
     <h2>服务</h2>
     <table>
-      <thead><tr><th>名字</th><th>前缀</th><th>上游</th><th>鉴权</th><th>状态</th></tr></thead>
+      <thead><tr><th>名字</th><th>前缀</th><th>上游</th><th>鉴权</th><th>健康</th><th>状态</th></tr></thead>
       <tbody id="services"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
     </table>
   </section>
@@ -138,8 +138,9 @@ async function refresh() {
     document.getElementById("errors").textContent = stats.errors;
     document.getElementById("today").textContent = stats.today;
     const services = await api("services");
+    const health = await api("health/services");
     document.getElementById("services-count").textContent = services.services.length;
-    renderServices(services.services);
+    renderServices(services.services, health.services);
     const devices = await api("devices");
     renderDevices(devices.devices);
     const limit = parseInt(document.getElementById("audit-limit").value || "30", 10);
@@ -151,14 +152,20 @@ async function refresh() {
     document.getElementById("audit").innerHTML = '<tr><td colspan="7" class="err">' + esc(err.message) + "</td></tr>";
   }
 }
-function renderServices(list) {
+function renderServices(list, healthList) {
   const body = document.getElementById("services");
-  if (!list.length) { body.innerHTML = '<tr><td colspan="5" class="empty">还没有服务，用 `gate add` 加一个喵</td></tr>'; return; }
-  body.innerHTML = list.map(s => (
-    "<tr><td><b>" + esc(s.name) + "</b></td><td><code>" + esc(s.prefix) + "</code></td>" +
-    "<td><code>" + esc(s.upstream) + "</code></td><td>" + esc(s.auth) + "</td>" +
-    '<td><span class="pill ' + (s.enabled ? "ok" : "bad") + '">' + (s.enabled ? "启用" : "停用") + "</span></td></tr>"
-  )).join("");
+  if (!list.length) { body.innerHTML = '<tr><td colspan="6" class="empty">还没有服务，用 `gate add` 加一个喵</td></tr>'; return; }
+  const states = {};
+  (healthList || []).forEach(h => h.upstreams.forEach(u => { states[h.name + "|" + u.url] = u; }));
+  body.innerHTML = list.map(s => {
+    const state = states[s.name + "|" + s.upstream];
+    let health = '<span class="pill">–</span>';
+    if (state) health = '<span class="pill ' + (state.ok ? "ok" : "bad") + '">' + (state.ok ? "正常" : "不可用") + "</span>";
+    return "<tr><td><b>" + esc(s.name) + "</b></td><td><code>" + esc(s.prefix) + "</code></td>" +
+      "<td><code>" + esc(s.upstream) + "</code></td><td>" + esc(s.auth) + "</td>" +
+      "<td>" + health + "</td>" +
+      '<td><span class="pill ' + (s.enabled ? "ok" : "bad") + '">' + (s.enabled ? "启用" : "停用") + "</span></td></tr>";
+  }).join("");
 }
 function renderDevices(list) {
   const body = document.getElementById("devices");

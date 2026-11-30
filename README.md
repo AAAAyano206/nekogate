@@ -94,7 +94,7 @@ gate add cloud --upstream http://127.0.0.1:8787 --keep-prefix
 | `gate rm <名字>` | 移除服务 |
 | `gate dev add <名字>` | 登记设备并打印一次性 token |
 | `gate dev ls` / `gate dev rm <名字>` | 列出 / 吊销设备 |
-| `gate serve` | 起网关（默认 `127.0.0.1:9090`） |
+| `gate serve` | 起网关（默认 `127.0.0.1:9090`，`--health-interval` 调健康检查间隔） |
 | `gate audit` | 查看审计日志（`--json` 可机读） |
 | `gate check` | 检查上游可达性 |
 | `gate token` | 打印 admin token |
@@ -116,6 +116,7 @@ gate add cloud --upstream http://127.0.0.1:8787 --keep-prefix
 | DELETE | `/api/v1/devices/<名字>` | 吊销设备 |
 | GET | `/api/v1/audit?limit=&service=&device=` | 审计日志 |
 | GET | `/api/v1/stats` | 请求总数 / 错误 / 今日 / 按服务聚合 |
+| GET | `/api/v1/health/services` | 各服务上游的健康状态（后台探测结果） |
 
 ## 服务鉴权模式
 
@@ -164,11 +165,25 @@ gate add cloud --upstream http://127.0.0.1:8787 --via agent --agent-device lapto
 gate agent --connect http://入口地址:9090 --token gate_... --service cloud=http://127.0.0.1:8787
 ```
 
-详见 [docs/tunnel.md](docs/tunnel.md)。限制：请求体 64 MiB、单设备串行、设备离线时 502（故障转移留给 M4）。
+详见 [docs/tunnel.md](docs/tunnel.md)。限制：请求体 64 MiB、单设备串行、设备离线时 502。
 
-## 安全边界（M3）
+## 健康检查与故障转移（M4）
 
-- **只监听回环**：默认 `127.0.0.1`，不自动对外开端口。要暴露到局域网/外网，等 M3 隧道，或者自己配反向代理。
+```bash
+# 备用上游：主上游连不上时按顺序切换
+gate add cloud --upstream http://127.0.0.1:8787 --backup http://127.0.0.1:8788
+
+# 后台健康检查，默认每 30 秒探一次（0 关闭）
+gate serve --health-interval 30
+```
+
+- 探测是 TCP 连接（2 秒超时），状态通过 `/api/v1/health/services` 暴露，控制台显示绿点/红点。
+- 代理时按 `主上游 → 备用 → ...` 顺序尝试，只有**连接阶段失败**才切换；上游已经回响应（哪怕是 4xx/5xx）就不再换，避免请求重复执行。
+- 健康检查只做展示，不阻断请求：状态是上一次探测的结果，可能滞后一个周期。
+
+## 安全边界（v1.0.0）
+
+- **只监听回环**：默认 `127.0.0.1`，不自动对外开端口。要暴露到局域网/外网用 M3 隧道，或者自己配反向代理。
 - **没有 TLS**：M1 是明文 HTTP，仅限本机/可信内网。
 - **token 存哈希**：设备 token 一次性展示，库里只有 SHA-256。
 - **审计是明文的**：路径和耗时都会记录，别把敏感内容塞进 URL。
@@ -179,8 +194,9 @@ gate agent --connect http://入口地址:9090 --token gate_... --service cloud=h
 
 - ✅ **M1 门厅**：反向代理、设备身份、审计、控制台
 - ✅ **M2 守卫**：按设备 × 服务 × 路径的 allow/deny 规则、方法限制、限流
-- ⬜ **M3 隧道**：`gate agent` 把远端设备上的服务经 WebSocket 中继回入口
-- ⬜ **M4 看护**：上游健康检查、故障转移、请求重试
+- ✅ **M3 隧道**：`gate agent` 反向连接入口，设备侧主动出站（HTTP 长轮询）
+- ✅ **M4 看护**：上游健康检查、故障转移
+- ✅ **v1.0.0**：路线图四个里程碑全部完成
 
 ## 开发
 

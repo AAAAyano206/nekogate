@@ -132,3 +132,17 @@ def test_add_agent_requires_device(tmp_path):
     )
     assert proc.returncode == 1
     assert "agent-device" in proc.stderr
+
+
+def test_add_backup(tmp_path):
+    run(tmp_path, "init")
+    proc = run(
+        tmp_path,
+        "add",
+        "cloud",
+        "--upstream",
+        "http://127.0.0.1:8787",
+        "--backup",
+        "http://127.0.0.1:8788",
+    )
+    assert "备用" in proc.stdout

@@ -25,6 +25,7 @@ from .errors import (
     Unauthorized,
     UpstreamError,
 )
+from .health import HealthRegistry, probe
 from .policy import PolicyEngine, RateLimiter
 from .proxy import SKIP_RESPONSE, forward, target_path
 from .tunnel import MAX_AGENT_BODY, AgentHub
@@ -41,9 +42,18 @@ class Gateway:
         self.policy = PolicyEngine(config)
         self.limiter = RateLimiter(config.rate_limit_requests, config.rate_limit_window)
         self.hub = AgentHub()
+        self.health = HealthRegistry()
 
     def admin_ok(self, token: str) -> bool:
         return bool(token) and token == self.config.admin_token
+
+    def health_check(self, timeout: float = 2.0) -> None:
+        for service in self.config.services:
+            if not service.enabled:
+                continue
+            for url in service.all_upstreams():
+                ok, detail = probe(url, timeout=timeout)
+                self.health.set(service.name, url, ok, detail)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -262,6 +272,17 @@ class Handler(BaseHTTPRequestHandler):
                 device=query.get("device") or None,
             )
             self._send_json(200, {"entries": rows})
+            return 200, 0, "admin", "admin"
+
+        if method == "GET" and api == "health/services":
+            rows = []
+            for service in self.gateway.config.services:
+                upstreams = []
+                for url in service.all_upstreams():
+                    state = self.gateway.health.get(service.name, url)
+                    upstreams.append({"url": url, **state})
+                rows.append({"name": service.name, "enabled": service.enabled, "upstreams": upstreams})
+            self._send_json(200, {"services": rows})
             return 200, 0, "admin", "admin"
 
         if method == "GET" and api == "stats":

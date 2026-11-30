@@ -91,6 +91,7 @@ def cmd_add(args) -> int:
             strip_prefix=not args.keep_prefix,
             via=args.via,
             agent_device=args.agent_device,
+            backups=args.backup,
         )
     finally:
         conn.close()
@@ -99,6 +100,8 @@ def cmd_add(args) -> int:
     print("  上游   %s" % service.upstream)
     print("  鉴权   %s" % service.auth)
     print("  通道   %s" % ("隧道（设备 %s）" % service.agent_device if service.via == "agent" else "直连"))
+    if service.backups:
+        print("  备用   %s" % ", ".join(service.backups))
     return 0
 
 
@@ -191,10 +194,18 @@ def cmd_serve(args) -> int:
             config.port = args.port
         if not config.admin_token:
             config.ensure_admin_token()
-        if args.host or args.port:
+        if args.health_interval is not None:
+            config.health_interval = max(0, int(args.health_interval))
+        if args.host or args.port or args.health_interval is not None:
             config.save()
         gateway = Gateway(config, devices, audit)
         server = make_server(gateway, config.host, config.port)
+        from .health import HealthChecker
+
+        checker = None
+        if config.health_interval > 0:
+            checker = HealthChecker(gateway, config.health_interval)
+            checker.start()
         port = server.server_address[1]
         url = "http://%s:%d" % (config.host if config.host not in ("0.0.0.0", "::") else "127.0.0.1", port)
         print("Neko Gate 起来了喵 ฅ(・ω・ฅ)")
@@ -208,6 +219,8 @@ def cmd_serve(args) -> int:
         except KeyboardInterrupt:
             print("\n收摊了喵 ( ˘ω˘ )")
         finally:
+            if checker is not None:
+                checker.stop()
             server.server_close()
             conn.close()
         return 0
@@ -399,6 +412,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--via", default="direct", choices=("direct", "agent"),
                    help="通道：直连上游 / 经隧道设备（默认 direct）")
     p.add_argument("--agent-device", default="", help="via=agent 时，把请求交给哪台设备执行")
+    p.add_argument("--backup", action="append", default=[], help="备用上游，可重复；主上游连不上时按顺序切换")
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("ls", help="列出服务")
@@ -420,6 +434,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_dev_rm)
 
     p = sub.add_parser("serve", help="启动网关")
+    p.add_argument("--health-interval", type=int, default=None,
+                   help="后台健康检查间隔（秒，0 关闭，默认 30）")
     p.add_argument("--host", default=None)
     p.add_argument("--port", type=int, default=None)
     p.add_argument("--open", action="store_true", help="启动后打开浏览器")

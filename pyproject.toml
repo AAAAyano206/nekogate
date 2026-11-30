@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nekogate"
-version = "0.3.0"
+version = "1.0.0"
 description = "个人服务网关：把本机服务收进一个带设备身份、访问策略、审计和隧道中继的入口"
 readme = "README.md"
 requires-python = ">=3.9"

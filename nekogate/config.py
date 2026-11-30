@@ -19,6 +19,12 @@ ADMIN_PREFIX = "gate_"
 AUTH_MODES = ("device", "none", "admin")
 
 
+def _check_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise BadRequest("上游必须是 http(s)://host:port 形式：%s" % url)
+
+
 @dataclass
 class Service:
     name: str
@@ -29,6 +35,10 @@ class Service:
     enabled: bool = True
     via: str = "direct"
     agent_device: str = ""
+    backups: List[str] = field(default_factory=list)
+
+    def all_upstreams(self) -> List[str]:
+        return [self.upstream] + list(self.backups)
 
     def __post_init__(self) -> None:
         if not self.prefix:
@@ -54,6 +64,7 @@ class Service:
             enabled=bool(raw.get("enabled", True)),
             via=str(raw.get("via", "direct")),
             agent_device=str(raw.get("agent_device", "")),
+            backups=[str(url) for url in (raw.get("backups") or [])],
         )
 
     def to_dict(self) -> Dict:
@@ -66,12 +77,12 @@ class Service:
             "enabled": self.enabled,
             "via": self.via,
             "agent_device": self.agent_device,
+            "backups": list(self.backups),
         }
 
     def validate(self) -> None:
-        parsed = urlsplit(self.upstream)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise BadRequest("upstream 必须是 http(s)://host:port 形式：%s" % self.upstream)
+        for url in self.all_upstreams():
+            _check_url(url)
 
 
 @dataclass
@@ -128,6 +139,7 @@ class GateConfig:
         self.policy_rules: List[PolicyRule] = []
         self.rate_limit_requests = 0
         self.rate_limit_window = 60
+        self.health_interval = 30
         self.version = 1
 
     @classmethod
@@ -149,6 +161,7 @@ class GateConfig:
             rate = policy.get("rate_limit") or {}
             cfg.rate_limit_requests = int(rate.get("requests", cfg.rate_limit_requests))
             cfg.rate_limit_window = int(rate.get("window_seconds", cfg.rate_limit_window))
+            cfg.health_interval = int(raw.get("health_interval", cfg.health_interval))
         return cfg
 
     def save(self) -> None:
@@ -166,6 +179,7 @@ class GateConfig:
                     "window_seconds": self.rate_limit_window,
                 },
             },
+            "health_interval": self.health_interval,
         }
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", "utf-8")
@@ -195,6 +209,7 @@ class GateConfig:
         enabled: bool = True,
         via: str = "direct",
         agent_device: str = "",
+        backups: Optional[List[str]] = None,
     ) -> Service:
         if not name or not name.strip():
             raise BadRequest("服务名不能为空")
@@ -209,6 +224,7 @@ class GateConfig:
             enabled=enabled,
             via=via,
             agent_device=agent_device,
+            backups=list(backups or []),
         )
         service.validate()
         for other in self.services:
