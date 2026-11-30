@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.0 — 2026-11-30
+
+隧道中继：设备在 NAT 后面也能被入口访问。
+
+- `gate agent --connect --token --service name=URL`：设备主动出站，HTTP 长轮询连入口
+- 服务新增 `via: direct | agent` 与 `agent_device`；`gate add --via agent --agent-device`
+- 入口管理端点：`GET /api/v1/agent/poll`（25 秒长轮询）、`POST /api/v1/agent/respond`
+- 请求体上限 64 MiB；设备 90 秒未轮询视为离线，返回 502
+- 隧道请求同样进审计；控制台/文档同步更新；67 个测试
+
 ## v0.2.0 — 2026-11-30
 
 守卫：按设备 × 服务 × 路径的访问策略与限流。

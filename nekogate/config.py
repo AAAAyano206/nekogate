@@ -27,6 +27,8 @@ class Service:
     strip_prefix: bool = True
     auth: str = "device"
     enabled: bool = True
+    via: str = "direct"
+    agent_device: str = ""
 
     def __post_init__(self) -> None:
         if not self.prefix:
@@ -36,6 +38,10 @@ class Service:
         self.prefix = self.prefix.rstrip("/") or "/"
         if self.auth not in AUTH_MODES:
             raise BadRequest("auth 只能是 %s" % " / ".join(AUTH_MODES))
+        if self.via not in ("direct", "agent"):
+            raise BadRequest("via 只能是 direct / agent")
+        if self.via == "agent" and not self.agent_device:
+            raise BadRequest("via=agent 的服务必须指定 agent_device")
 
     @classmethod
     def from_dict(cls, raw: Dict) -> "Service":
@@ -46,6 +52,8 @@ class Service:
             strip_prefix=bool(raw.get("strip_prefix", True)),
             auth=str(raw.get("auth", "device")),
             enabled=bool(raw.get("enabled", True)),
+            via=str(raw.get("via", "direct")),
+            agent_device=str(raw.get("agent_device", "")),
         )
 
     def to_dict(self) -> Dict:
@@ -56,6 +64,8 @@ class Service:
             "strip_prefix": self.strip_prefix,
             "auth": self.auth,
             "enabled": self.enabled,
+            "via": self.via,
+            "agent_device": self.agent_device,
         }
 
     def validate(self) -> None:
@@ -183,6 +193,8 @@ class GateConfig:
         auth: str = "device",
         strip_prefix: bool = True,
         enabled: bool = True,
+        via: str = "direct",
+        agent_device: str = "",
     ) -> Service:
         if not name or not name.strip():
             raise BadRequest("服务名不能为空")
@@ -195,6 +207,8 @@ class GateConfig:
             auth=auth,
             strip_prefix=strip_prefix,
             enabled=enabled,
+            via=via,
+            agent_device=agent_device,
         )
         service.validate()
         for other in self.services:

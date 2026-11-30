@@ -17,7 +17,7 @@ from .audit import AuditStore
 from .config import DEFAULT_HOST, DEFAULT_PORT, GateConfig, PolicyRule
 from .db import connect, migrate
 from .devices import DeviceStore
-from .errors import GateError
+from .errors import BadRequest, GateError
 
 
 def default_home() -> Path:
@@ -81,12 +81,16 @@ def cmd_init(args) -> int:
 def cmd_add(args) -> int:
     config, devices, audit, conn = open_home(Path(args.home))
     try:
+        if args.via == "agent" and not args.agent_device:
+            raise BadRequest("via=agent 需要 --agent-device")
         service = config.add_service(
             args.name,
             args.upstream,
             prefix=args.prefix or "",
             auth=args.auth,
             strip_prefix=not args.keep_prefix,
+            via=args.via,
+            agent_device=args.agent_device,
         )
     finally:
         conn.close()
@@ -94,6 +98,7 @@ def cmd_add(args) -> int:
     print("  前缀   %s" % service.prefix)
     print("  上游   %s" % service.upstream)
     print("  鉴权   %s" % service.auth)
+    print("  通道   %s" % ("隧道（设备 %s）" % service.agent_device if service.via == "agent" else "直连"))
     return 0
 
 
@@ -344,6 +349,23 @@ def cmd_policy_limit(args) -> int:
     return 0
 
 
+def cmd_agent(args) -> int:
+    if not args.service:
+        raise BadRequest("至少给一个 --service 名字=本地地址，比如 cloud=http://127.0.0.1:8787")
+    services = {}
+    for pair in args.service:
+        if "=" not in pair:
+            raise BadRequest("--service 的格式是 名字=地址")
+        name, url = pair.split("=", 1)
+        services[name.strip()] = url.strip()
+    from .agent import run_agent
+
+    print("隧道 agent 起来了喵：连 %s" % args.connect)
+    print("  服务   %s" % ", ".join("%s → %s" % item for item in sorted(services.items())))
+    run_agent(args.connect, args.token, services)
+    return 0
+
+
 def cmd_token(args) -> int:
     config, devices, audit, conn = open_home(Path(args.home))
     conn.close()
@@ -374,6 +396,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefix", default="", help="路径前缀，默认 /<名字>")
     p.add_argument("--auth", default="device", choices=("device", "none", "admin"))
     p.add_argument("--keep-prefix", action="store_true", help="转发时保留前缀")
+    p.add_argument("--via", default="direct", choices=("direct", "agent"),
+                   help="通道：直连上游 / 经隧道设备（默认 direct）")
+    p.add_argument("--agent-device", default="", help="via=agent 时，把请求交给哪台设备执行")
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("ls", help="列出服务")
@@ -437,6 +462,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--requests", type=int, required=True, help="窗口内最大请求数，0 表示关闭")
     p.add_argument("--window", type=int, default=60, help="窗口秒数")
     p.set_defaults(func=cmd_policy_limit)
+
+    p = sub.add_parser("agent", help="以隧道 agent 身份连入口，把本地服务暴露出去")
+    p.add_argument("--connect", required=True, help="入口地址，比如 http://127.0.0.1:9090")
+    p.add_argument("--token", required=True, help="设备 token（gate dev add 生成）")
+    p.add_argument("--service", action="append", default=[],
+                   help="名字=本地地址，可重复；名字要和入口上 via=agent 的服务名一致")
+    p.set_defaults(func=cmd_agent)
 
     p = sub.add_parser("token", help="打印 admin token")
     p.set_defaults(func=cmd_token)

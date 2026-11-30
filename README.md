@@ -99,6 +99,7 @@ gate add cloud --upstream http://127.0.0.1:8787 --keep-prefix
 | `gate check` | 检查上游可达性 |
 | `gate token` | 打印 admin token |
 | `gate policy ...` | 访问策略与限流（见下文） |
+| `gate agent` | 隧道 agent：主动连入口，把本地服务暴露出去 |
 
 全局参数：`--home /path/to/dir`，默认 `~/.nekogate`（也可以用环境变量 `NEKOGATE_HOME`）。
 
@@ -150,7 +151,22 @@ gate policy limit --requests 120 --window 60
 | `gate policy default allow\|deny` | 设置默认策略 |
 | `gate policy limit --requests N --window S` | 设置限流 |
 
-## 安全边界（M2）
+## 隧道中继（M3）
+
+设备在 NAT 后面、没有公网 IP 时，让设备主动连入口：
+
+```bash
+# 入口侧：生成设备 token，登记隧道服务
+gate dev add laptop
+gate add cloud --upstream http://127.0.0.1:8787 --via agent --agent-device laptop
+
+# 设备侧：主动连入口，把本地服务暴露出去
+gate agent --connect http://入口地址:9090 --token gate_... --service cloud=http://127.0.0.1:8787
+```
+
+详见 [docs/tunnel.md](docs/tunnel.md)。限制：请求体 64 MiB、单设备串行、设备离线时 502（故障转移留给 M4）。
+
+## 安全边界（M3）
 
 - **只监听回环**：默认 `127.0.0.1`，不自动对外开端口。要暴露到局域网/外网，等 M3 隧道，或者自己配反向代理。
 - **没有 TLS**：M1 是明文 HTTP，仅限本机/可信内网。

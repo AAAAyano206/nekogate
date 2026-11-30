@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 from http import HTTPStatus
@@ -22,9 +23,11 @@ from .errors import (
     RateLimited,
     TooLarge,
     Unauthorized,
+    UpstreamError,
 )
 from .policy import PolicyEngine, RateLimiter
-from .proxy import SKIP_RESPONSE, forward
+from .proxy import SKIP_RESPONSE, forward, target_path
+from .tunnel import MAX_AGENT_BODY, AgentHub
 
 MAX_BODY = 256 * 1024 * 1024
 CONSOLE = Path(__file__).parent / "static" / "index.html"
@@ -37,6 +40,7 @@ class Gateway:
         self.audit = audit
         self.policy = PolicyEngine(config)
         self.limiter = RateLimiter(config.rate_limit_requests, config.rate_limit_window)
+        self.hub = AgentHub()
 
     def admin_ok(self, token: str) -> bool:
         return bool(token) and token == self.config.admin_token
@@ -154,6 +158,11 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest("请求体必须是 JSON 对象", code="bad_json")
         return payload
 
+    def _send_empty(self, status: int) -> None:
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _send_json(self, status: int, payload: Dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -198,6 +207,27 @@ class Handler(BaseHTTPRequestHandler):
         if api == "health" and method == "GET":
             self._send_json(200, {"ok": True, "name": "nekogate", "version": __version__})
             return 200, 0, "-", "admin"
+
+        if method == "GET" and api == "agent/poll":
+            device = self.gateway.devices.verify(self._gate_token())
+            if device is None:
+                raise Unauthorized("agent 需要有效的设备 token")
+            payload = self.gateway.hub.poll(device)
+            if payload is None:
+                self._send_empty(204)
+                return 204, 0, device, "agent"
+            self._send_json(200, payload)
+            return 200, 0, device, "agent"
+
+        if method == "POST" and api == "agent/respond":
+            device = self.gateway.devices.verify(self._gate_token())
+            if device is None:
+                raise Unauthorized("agent 需要有效的设备 token")
+            payload = self._read_json()
+            if not self.gateway.hub.submit(device, payload):
+                raise NotFound("这个请求已经过期了")
+            self._send_json(200, {"ok": True})
+            return 200, 0, device, "agent"
 
         if not self.gateway.admin_ok(self._gate_token()):
             raise Unauthorized("管理接口需要 admin token")
@@ -263,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Forbidden("被访问策略拒绝：%s" % decision.reason)
         if not self.gateway.limiter.allow("%s|%s" % (device, service.name)):
             raise RateLimited("请求太频繁了喵，歇一会儿再来")
+        if service.via == "agent":
+            return self._proxy_via_agent(service, method, decoded, raw_query, device)
         body = self._read_body()
         request_path = path + ("?" + raw_query if raw_query else "")
         headers = dict(self.headers)
@@ -293,6 +325,37 @@ class Handler(BaseHTTPRequestHandler):
             return response.status, written, device, service.name
         finally:
             conn.close()
+
+
+    def _proxy_via_agent(self, service, method, decoded, raw_query, device):
+        if not self.gateway.hub.connected(service.agent_device):
+            raise UpstreamError("隧道设备 %s 不在线" % service.agent_device)
+        body = self._read_body(limit=MAX_AGENT_BODY)
+        rel = target_path(service, decoded)
+        request_path = rel + ("?" + raw_query if raw_query else "")
+        headers = dict(self.headers)
+        headers["X-Neko-Gate-Device"] = device
+        request = {
+            "service": service.name,
+            "method": method,
+            "path": request_path,
+            "headers": headers,
+            "body": base64.b64encode(body).decode("ascii"),
+        }
+        result = self.gateway.hub.forward(service.agent_device, request)
+        status = int(result.get("status", 502))
+        response_headers = result.get("headers") or {}
+        response_body = base64.b64decode(result.get("body") or "")
+        self.send_response(status)
+        for key, value in response_headers.items():
+            if key.lower() in SKIP_RESPONSE:
+                continue
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(response_body)))
+        self.end_headers()
+        if method != "HEAD":
+            self.wfile.write(response_body)
+        return status, len(response_body), device, service.name
 
 
 class GatewayServer(ThreadingHTTPServer):

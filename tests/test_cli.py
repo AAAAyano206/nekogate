@@ -100,3 +100,35 @@ def test_policy_commands(tmp_path):
     run(tmp_path, "policy", "rm", "0")
     proc = run(tmp_path, "policy", "ls")
     assert "还没有策略规则" in proc.stdout
+
+
+def test_add_agent_service(tmp_path):
+    run(tmp_path, "init")
+    proc = run(
+        tmp_path,
+        "add",
+        "cloud",
+        "--upstream",
+        "http://127.0.0.1:8787",
+        "--via",
+        "agent",
+        "--agent-device",
+        "laptop",
+    )
+    assert "隧道" in proc.stdout and "laptop" in proc.stdout
+
+
+def test_add_agent_requires_device(tmp_path):
+    run(tmp_path, "init")
+    proc = run(
+        tmp_path,
+        "add",
+        "cloud",
+        "--upstream",
+        "http://127.0.0.1:8787",
+        "--via",
+        "agent",
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "agent-device" in proc.stderr
